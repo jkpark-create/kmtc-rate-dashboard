@@ -418,7 +418,7 @@ tr:hover { background: #f8f9ff; }
       </div>
       <div class="chart-panel">
         <h2 id="salesHistoryTitle">월별 운임 이력</h2>
-        <p class="sales-status" id="salesExportBasis" hidden>수출은 비고에 명시된 선적항 운임과 할증을 사용합니다. 공통표 운임의 기준 선적항은 원본에 지정되어 있지 않습니다.</p>
+        <p class="sales-status" id="salesExportBasis" hidden>양하지 기준운임은 부산(PUS)·광양(KAN)에 적용합니다. 비고에 명시된 선적항별 운임과 할증을 우선 적용합니다.</p>
         <div class="sales-table-wrap" role="region" aria-labelledby="salesHistoryTitle" tabindex="0">
           <table id="salesHistoryTable" aria-labelledby="salesHistoryTitle"></table>
         </div>
@@ -1117,8 +1117,9 @@ const SALES_RATE_SOURCES = {
     pattern: /^일반운임\s+(?:20)?(\d{2})\s*\.\s*(0?[1-9]|1[0-2])\s*월?(?:\s*\((?:확정|미확정)\))?$/
   }
 };
-const EXPORT_COMMON_ORIGIN = '공통표';
-const EXPORT_DOMESTIC_PORTS = ['부산', '인천', '울산', '광양', '대산', '평택', '포항'];
+const EXPORT_BASE_ORIGINS = ['부산', '광양'];
+const EXPORT_DOMESTIC_PORTS = [...EXPORT_BASE_ORIGINS, '인천', '울산', '대산', '평택', '포항'];
+const EXPORT_ORIGIN_CODES = { 부산: 'PUS', 광양: 'KAN', 인천: 'INC', 울산: 'USN' };
 let activeRateView = 'weekly';
 let salesRequest = 0;
 let salesTableData = null;
@@ -1172,6 +1173,11 @@ function monthlySalesTabs(sheets, source) {
     if (year < 2026) return [];
     return [{ ...properties, month: year * 100 + Number(match[2]) }];
   }).sort((a, b) => b.month - a.month || a.index - b.index);
+}
+
+function exportOriginLabel(port) {
+  const code = EXPORT_ORIGIN_CODES[port];
+  return code ? `${port} (${code})` : port;
 }
 
 function exportOriginConditions(remark) {
@@ -1319,9 +1325,9 @@ async function loadSalesRates(refresh = false) {
     if (isExport) {
       const originSelect = document.getElementById('salesOrigin');
       const selectedOrigin = originSelect.value;
-      const knownOrigins = new Set(salesTableData.rows.flatMap(row => [...row.origins.keys()]));
-      const origins = [EXPORT_COMMON_ORIGIN, ...EXPORT_DOMESTIC_PORTS.filter(port => knownOrigins.has(port))];
-      originSelect.replaceChildren(new Option('전체', ''), ...origins.map(port => new Option(port, port)));
+      const knownOrigins = new Set([...EXPORT_BASE_ORIGINS, ...salesTableData.rows.flatMap(row => [...row.origins.keys()])]);
+      const origins = EXPORT_DOMESTIC_PORTS.filter(port => knownOrigins.has(port));
+      originSelect.replaceChildren(new Option('전체', ''), ...origins.map(port => new Option(exportOriginLabel(port), port)));
       originSelect.value = origins.includes(selectedOrigin) ? selectedOrigin : '';
     }
     document.getElementById('salesNotes').replaceChildren(...salesTableData.notes.map(note => {
@@ -1399,16 +1405,17 @@ function compareSalesRates(append) {
   if (!row) return;
   const choice = document.getElementById('salesChoice').value;
   const selectedOrigin = document.getElementById('salesOrigin').value;
-  const origins = !isExport ? [] : selectedOrigin ? [selectedOrigin] : [EXPORT_COMMON_ORIGIN, ...row.origins.keys()];
+  const origins = !isExport ? [] : selectedOrigin ? [selectedOrigin] : [...new Set([...EXPORT_BASE_ORIGINS, ...row.origins.keys()])];
   const comparison = new Map((append ? salesComparisons : []).map(item => [item.key, item]));
   choices.filter(item => !choice || item.label === choice).forEach(item => {
     (isExport ? origins : [row.port]).forEach(from => {
+      const fromLabel = isExport ? exportOriginLabel(from) : from;
       const to = isExport ? salesRouteLabel(row, true) : item.label;
       const direct = isExport && item.key.includes('FAK') && row.origins.get(from)?.type === 'direct';
       const rateType = direct ? '직항 조건 운임' : item.key;
       const key = JSON.stringify([route, from, to, rateType]);
-      const label = `${from} → ${to}${isExport ? ' · ' + rateType : ''}`;
-      comparison.set(key, { key, route, choice: item.key, from, to, rateType, isExport, direct, label });
+      const label = `${fromLabel} → ${to}${isExport ? ' · ' + rateType : ''}`;
+      comparison.set(key, { key, route, choice: item.key, from, fromLabel, to, rateType, isExport, direct, label });
     });
   });
   salesComparisons = [...comparison.values()];
@@ -1505,10 +1512,10 @@ function salesRatePoint({ data }, item) {
   const row = matches[0];
   const base = row.row[choice.column + item.size];
   let raw = base;
-  let basis = item.isExport ? '공통표 원본' : '';
-  if (item.isExport && item.from !== EXPORT_COMMON_ORIGIN) {
-    const condition = row.origins.get(item.from);
-    if (!condition) return null;
+  let basis = item.isExport ? '부산·광양 기준운임 적용' : '';
+  const condition = item.isExport ? row.origins.get(item.from) : null;
+  if (item.isExport && !condition && !EXPORT_BASE_ORIGINS.includes(item.from)) return null;
+  if (condition) {
     if (item.direct && condition.type === 'direct') {
       raw = condition.amounts[item.size].toLocaleString('en-US');
       basis = '비고 직항 운임';
@@ -1516,10 +1523,10 @@ function salesRatePoint({ data }, item) {
       const surcharge = condition.amounts[item.size];
       const total = (salesRateNumber(base) + surcharge).toLocaleString('en-US', { maximumFractionDigits: 8 });
       raw = [total, ...base.split('\n').slice(1)].join('\n');
-      basis = `공통표 + USD ${surcharge.toLocaleString('en-US')}`;
+      basis = `양하지 기준운임 + USD ${surcharge.toLocaleString('en-US')}`;
     } else {
       return { raw: '—', number: null, row, choice: item.rateType,
-        basis: condition.type === 'add' ? '공통운임 확인' : '비고 원본 확인' };
+        basis: condition.type === 'add' ? '기준운임 확인' : '비고 원본 확인' };
     }
   }
   if (!raw || /^[-–—]+$/.test(raw)) return null;
@@ -1570,7 +1577,7 @@ function renderSalesAnalysis() {
       const basis = [...new Set(points.map(point => point?.basis).filter(Boolean))].join(' / ');
       return `<tr${position === 0 ? ' class="history-month-group"' : ''}>
         <th scope="row" class="history-month">${salesMonthLabel(month)}${note}</th>
-        <td class="history-port">${escapeHtml(item.from)}</td><td>${escapeHtml(item.to)}</td>
+        <td class="history-port">${escapeHtml(item.fromLabel)}</td><td>${escapeHtml(item.to)}</td>
         ${isExport ? `<td>${escapeHtml(item.rateType)}</td>` : ''}${amounts}
         ${isExport ? `<td>${escapeHtml(basis || '—')}</td>` : ''}</tr>`;
     });
