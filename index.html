@@ -30,6 +30,28 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f0f2f5; color: 
 .source-menu-list a { display: block; padding: 8px 10px; border-radius: 6px; color: #1a237e; font-size: 12px; text-decoration: none; white-space: nowrap; }
 .source-menu-list a:hover { background: #e8eaf6; }
 .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+.rate-views { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 0; }
+.rate-views button { padding: 8px 14px; border: 1px solid #c9cde1; border-radius: 7px; background: white; color: #1a237e; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.rate-views button[aria-pressed="true"] { border-color: #283593; background: #283593; color: white; }
+.sales-rates .filters { padding-bottom: 20px; }
+.sales-rates .filters[hidden] { display: none; }
+.sales-rates .filter-group { min-width: 0; }
+.sales-rates .filter-group select, .sales-rates .filter-group input { width: 100%; max-width: 100%; background: white; }
+.sales-rates h2 { margin-bottom: 12px; }
+.sales-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; font-size: 13px; color: #484e60; }
+.sales-meta a { color: #1a237e; }
+.sales-meta .pending { color: #8b4700; font-weight: 700; }
+.sales-table-wrap { max-height: 70vh; overflow: auto; }
+.sales-table-wrap table { min-width: 660px; }
+.sales-table-wrap th, .sales-table-wrap td { text-align: left; cursor: auto; }
+.sales-table-wrap thead th { position: sticky; top: 0; z-index: 1; }
+.sales-table-wrap td { white-space: pre-line; vertical-align: top; }
+.sales-table-wrap .sales-amount { text-align: right; min-width: 63px; font-variant-numeric: tabular-nums; }
+.sales-table-wrap .sales-remark { min-width: 210px; }
+.sales-notes { display: grid; gap: 6px; padding: 0 0 14px; color: #484e60; font-size: 13px; white-space: pre-line; }
+.sales-notes:empty { display: none; }
+.sales-status { padding: 10px 0; font-size: 14px; }
+.sales-status[data-error] { color: #a32323; }
 
 /* Filter Panel */
 .filters { background: white; border-radius: 10px; padding: 20px 20px 28px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
@@ -196,6 +218,12 @@ tr:hover { background: #f8f9ff; }
   </div>
 </div>
 
+<nav class="container rate-views" aria-label="운임 장표">
+  <button type="button" data-rate-view="weekly" aria-pressed="true" aria-controls="weeklyRatesView" onclick="selectRateView('weekly')">주간 시장운임</button>
+  <button type="button" data-rate-view="export" aria-pressed="false" aria-controls="salesRatesView" onclick="selectRateView('export')">수출영업 운임</button>
+  <button type="button" data-rate-view="import" aria-pressed="false" aria-controls="salesRatesView" onclick="selectRateView('import')">수입영업 운임</button>
+</nav>
+<div id="weeklyRatesView">
 <div class="container">
   <!-- Filters -->
   <div class="filters">
@@ -315,6 +343,35 @@ tr:hover { background: #f8f9ff; }
   <div class="spinner"></div>
   <p style="margin-top:15px;">Loading rate data...</p>
 </div>
+</div><!-- /weeklyRatesView -->
+<section class="container sales-rates" id="salesRatesView" aria-labelledby="salesRatesTitle" hidden>
+  <div class="filters" id="salesFilters" hidden>
+    <div class="filter-group">
+      <label for="salesMonth">기준월</label>
+      <select id="salesMonth" onchange="loadSalesRates()"></select>
+    </div>
+    <div class="filter-group">
+      <label for="salesChoice" id="salesChoiceLabel"></label>
+      <select id="salesChoice" onchange="renderSalesRates()"></select>
+    </div>
+    <div class="filter-group">
+      <label for="salesSearch" id="salesSearchLabel">항구·구간 검색</label>
+      <input type="search" id="salesSearch" oninput="renderSalesRates()">
+    </div>
+  </div>
+  <div class="chart-panel">
+    <h2 id="salesRatesTitle"></h2>
+    <div class="sales-meta">
+      <span id="salesTabName"></span>
+      <a id="salesSourceLink" target="_blank" rel="noopener">원본 시트 열기 ↗</a>
+    </div>
+    <p class="sales-status" id="salesStatus" role="status" aria-live="polite"></p>
+    <div class="sales-notes" id="salesNotes"></div>
+    <div class="sales-table-wrap" id="salesTableWrap" role="region" aria-label="운임표" tabindex="0" hidden>
+      <table id="salesTable" aria-labelledby="salesRatesTitle"></table>
+    </div>
+  </div>
+</section>
 </div><!-- /appWrap -->
 
 <script>
@@ -957,10 +1014,209 @@ async function loadData(forceRefresh) {
 }
 
 function refreshData() {
+  if (activeRateView !== 'weekly') {
+    loadSalesRates(true);
+    return;
+  }
   sessionStorage.removeItem(CACHE_KEY);
   compareItems = [];
   if (chart) { chart.destroy(); chart = null; }
   loadData(true);
+}
+
+// ============ MONTHLY SALES RATES ============
+const SALES_RATE_SOURCES = {
+  export: {
+    id: '1DZqFrvz5h32KwyO7OW9dRF5OjOX_XGn-A01-Do97CCc',
+    title: '수출영업 운임',
+    choice: '운임 유형',
+    search: '양하지·구간 검색',
+    pattern: /^(20\d{2})년\s+(0?[1-9]|1[0-2])월$/
+  },
+  import: {
+    id: '1aUjsfjemnVvad465XXSMSOjqF03-fs51k23ut4pSzd0',
+    title: '수입영업 가이드라인 운임',
+    choice: '도착항 (POD)',
+    search: '출발항·구간 검색',
+    pattern: /^일반운임\s+(?:20)?(\d{2})\s*\.\s*(0?[1-9]|1[0-2])\s*월?(?:\s*\((?:확정|미확정)\))?$/
+  }
+};
+let activeRateView = 'weekly';
+let salesRequest = 0;
+let salesTableData = null;
+const salesTabs = new Map();
+const salesSelection = new Map();
+
+function selectRateView(view) {
+  if (activeRateView === view) return;
+  ++salesRequest;
+  activeRateView = view;
+  document.getElementById('weeklyRatesView').hidden = view !== 'weekly';
+  document.getElementById('salesRatesView').hidden = view === 'weekly';
+  document.querySelectorAll('[data-rate-view]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.rateView === view));
+  });
+  if (view === 'weekly') return;
+
+  const source = SALES_RATE_SOURCES[view];
+  document.getElementById('salesRatesTitle').textContent = source.title;
+  document.getElementById('salesChoiceLabel').textContent = source.choice;
+  document.getElementById('salesSearchLabel').textContent = source.search;
+  document.getElementById('salesSearch').value = '';
+  loadSalesRates(true);
+}
+
+function monthlySalesTabs(sheets, source) {
+  return sheets.flatMap(({ properties }) => {
+    const match = properties.title.trim().match(source.pattern);
+    if (!match || properties.hidden) return [];
+    const year = Number(match[1]) + (match[1].length === 2 ? 2000 : 0);
+    if (year < 2026) return [];
+    return [{ ...properties, month: year * 100 + Number(match[2]) }];
+  }).sort((a, b) => b.month - a.month || a.index - b.index);
+}
+
+function parseSalesRateSheet(view, values) {
+  const isExport = view === 'export';
+  const text = value => String(value ?? '').trim();
+  const headers = values.findIndex(row => text(row[isExport ? 2 : 3]) === (isExport ? '양하지' : 'POL'));
+  if (headers < 0) throw new Error('원본의 운임표 머리글을 찾을 수 없습니다.');
+  const headings = values[headers].map(text);
+  const sizes = (values[headers + 1] || []).map(text);
+  const remarkIndex = headings.indexOf(isExport ? '비고' : 'REMARK');
+  const effectiveIndex = headings.findIndex(label => label.startsWith('적용일'));
+  const confirmIndex = headings.findIndex(label => label.startsWith('확정후'));
+  const choices = headings.flatMap((label, column) => {
+    if (column < (isExport ? 3 : 4) || sizes[column] !== "20'" || sizes[column + 1] !== "40'") return [];
+    if (!label || (isExport ? label === 'GAP' : !['PUS', 'USN', 'KAN', 'INC'].includes(label))) return [];
+    return [{ label: label.replace(/\s+/g, ' '), column }];
+  });
+  if (!choices.length || remarkIndex < 0 || (!isExport && (effectiveIndex < 0 || confirmIndex < 0))) {
+    throw new Error('원본의 운임 열 구성이 변경되었습니다.');
+  }
+
+  const notes = isExport ? values.slice(0, headers).map(row => text(row[1])).filter(note => note.startsWith('*')) : [];
+  let group = '';
+  const rows = [];
+  for (const valuesRow of values.slice(headers + 2)) {
+    const row = valuesRow.map(text);
+    if (row[1]?.startsWith('*')) {
+      notes.push(row[1]);
+      continue;
+    }
+    const port = row[isExport ? 2 : 3];
+    if (!port || (!isExport && !row[2])) continue;
+    group = row[1] || group;
+    rows.push({
+      group,
+      country: isExport ? '' : row[2],
+      port,
+      row,
+      effective: row[effectiveIndex],
+      confirmation: row[confirmIndex],
+      remark: row[remarkIndex]
+    });
+  }
+  return { isExport, choices, notes, rows };
+}
+
+async function loadSalesRates(refresh = false) {
+  const view = activeRateView;
+  const source = SALES_RATE_SOURCES[view];
+  const request = ++salesRequest;
+  const filters = document.getElementById('salesFilters');
+  const monthSelect = document.getElementById('salesMonth');
+  const choiceSelect = document.getElementById('salesChoice');
+  const status = document.getElementById('salesStatus');
+  const tabName = document.getElementById('salesTabName');
+  const sourceLink = document.getElementById('salesSourceLink');
+  const sourceUrl = `https://docs.google.com/spreadsheets/d/${source.id}/edit`;
+  const apiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${source.id}`;
+  const previousChoice = salesTableData?.isExport === (view === 'export') ? choiceSelect.value : null;
+  if (!refresh) salesSelection.set(view, monthSelect.value);
+  salesTableData = null;
+  tabName.textContent = '';
+  tabName.classList.remove('pending');
+  sourceLink.href = sourceUrl;
+  filters.hidden = true;
+  document.getElementById('salesTableWrap').hidden = true;
+  document.getElementById('salesNotes').replaceChildren();
+  status.removeAttribute('data-error');
+  status.textContent = '원본 시트에서 운임을 불러오는 중입니다…';
+
+  try {
+    if (refresh || !salesTabs.has(view)) {
+      const metadata = await sheetsApi(`${apiUrl}?fields=sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount)))`);
+      if (request !== salesRequest || !metadata) return;
+      salesTabs.set(view, monthlySalesTabs(metadata.sheets, source));
+    }
+    const tabs = salesTabs.get(view);
+    const currentMonth = Number(new Intl.DateTimeFormat('sv-SE', {
+      year: 'numeric', month: '2-digit', timeZone: 'Asia/Seoul'
+    }).format(new Date()).replace('-', ''));
+    const tab = tabs.find(item => String(item.sheetId) === salesSelection.get(view))
+      || tabs.find(item => item.month <= currentMonth) || tabs[0];
+    if (!tab) throw new Error('조회할 월별 원본 탭이 없습니다.');
+    monthSelect.replaceChildren(...tabs.map(item => new Option(item.title, item.sheetId)));
+    monthSelect.value = tab.sheetId;
+    salesSelection.set(view, monthSelect.value);
+    filters.hidden = false;
+    choiceSelect.disabled = true;
+    tabName.textContent = tab.title;
+    tabName.classList.toggle('pending', tab.title.includes('미확정'));
+    sourceLink.href = `${sourceUrl}#gid=${tab.sheetId}`;
+
+    const lastColumn = String.fromCharCode(64 + Math.min(tab.gridProperties.columnCount, view === 'export' ? 16 : 15));
+    const lastRow = tab.gridProperties.rowCount;
+    const range = `'${tab.title.replace(/'/g, "''")}'!A1:${lastColumn}${lastRow}`;
+    const result = await sheetsApi(`${apiUrl}/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE`);
+    if (request !== salesRequest || !result) return;
+    salesTableData = parseSalesRateSheet(view, result.values || []);
+    const { choices, isExport } = salesTableData;
+    const initialChoice = isExport ? choices.find(item => item.label.includes('FAK'))?.label : '';
+    choiceSelect.replaceChildren(new Option('전체', ''), ...choices.map(item => new Option(item.label, item.label)));
+    choiceSelect.value = previousChoice === '' || choices.some(item => item.label === previousChoice)
+      ? previousChoice : initialChoice || '';
+    choiceSelect.disabled = false;
+    document.getElementById('salesNotes').replaceChildren(...salesTableData.notes.map(note => {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = note;
+      return paragraph;
+    }));
+    renderSalesRates();
+  } catch (error) {
+    if (request !== salesRequest) return;
+    status.dataset.error = '';
+    status.textContent = error.message === 'Sheets API 403'
+      ? '현재 Google 계정으로 이 원본 시트를 읽을 수 없습니다. 원본 시트에서 접근 권한을 확인하세요.'
+      : `운임을 불러오지 못했습니다. ${error.message}`;
+  }
+}
+
+function renderSalesRates() {
+  if (!salesTableData) return;
+  const { isExport, choices, rows } = salesTableData;
+  const selection = document.getElementById('salesChoice').value;
+  const shownChoices = selection ? choices.filter(item => item.label === selection) : choices;
+  const query = document.getElementById('salesSearch').value.trim().toUpperCase();
+  const matches = rows.filter(item => `${item.group} ${item.country} ${item.port}`.toUpperCase().includes(query));
+  const labels = [
+    '구분', ...(isExport ? ['양하지'] : ['구역', '출발항 (POL)']),
+    ...shownChoices.flatMap(item => [`${item.label} 20′`, `${item.label} 40′`]),
+    ...(isExport ? [] : ['적용일 (출항 기준)', '행 확정 표기']), '비고'
+  ];
+  const cells = matches.map(item => {
+    const amounts = shownChoices.flatMap(({ column }) => [item.row[column], item.row[column + 1]])
+      .map(value => `<td class="sales-amount">${escapeHtml(value || '—')}</td>`).join('');
+    return `<tr><td>${escapeHtml(item.group)}</td>${isExport ? '' : `<td>${escapeHtml(item.country)}</td>`}
+      <td>${escapeHtml(item.port)}</td>${amounts}
+      ${isExport ? '' : `<td>${escapeHtml(item.effective || '—')}</td><td>${escapeHtml(item.confirmation || '—')}</td>`}
+      <td class="sales-remark">${escapeHtml(item.remark)}</td></tr>`;
+  }).join('');
+  document.getElementById('salesTable').innerHTML =
+    `<thead><tr>${labels.map(label => `<th scope="col">${escapeHtml(label)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody>`;
+  document.getElementById('salesTableWrap').hidden = !matches.length;
+  document.getElementById('salesStatus').textContent = matches.length ? `${matches.length}개 구간` : '표시할 구간이 없습니다.';
 }
 
 // ============ FILTERS ============
