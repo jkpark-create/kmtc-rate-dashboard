@@ -44,7 +44,7 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f0f2f5; color: 
 .sales-table-wrap { max-height: 70vh; overflow: auto; }
 .sales-table-wrap table { min-width: 660px; }
 .sales-table-wrap th, .sales-table-wrap td { text-align: left; cursor: auto; }
-.sales-table-wrap thead th { position: sticky; top: 0; z-index: 1; }
+.sales-table-wrap thead th { position: sticky; top: 0; z-index: 1; white-space: nowrap; }
 .sales-table-wrap td { white-space: pre-line; vertical-align: top; }
 .sales-table-wrap .sales-amount { text-align: right; min-width: 63px; font-variant-numeric: tabular-nums; }
 .sales-table-wrap .sales-remark { min-width: 210px; }
@@ -198,11 +198,11 @@ tr:hover { background: #f8f9ff; }
 <div class="header">
   <div>
     <h1>KMTC Freight Rate Dashboard</h1>
-    <div class="subtitle">Weekly Rate Tracking & Trend Analysis</div>
+    <div class="subtitle" id="rateViewSubtitle">Weekly Rate Tracking & Trend Analysis</div>
   </div>
   <div class="header-actions">
     <div style="font-size:13px; opacity:0.7;" id="lastUpdate"></div>
-    <details class="source-menu">
+    <details class="source-menu" id="weeklySourceMenu">
       <summary title="Open source Google Sheets">Source Sheets</summary>
       <div class="source-menu-list">
         <a href="https://docs.google.com/spreadsheets/d/1Itzp1CccniJngry-535jLnFvfDuuG0se/edit" target="_blank" rel="noopener">SEA / ETC</a>
@@ -1051,12 +1051,17 @@ function selectRateView(view) {
   if (activeRateView === view) return;
   ++salesRequest;
   activeRateView = view;
-  document.getElementById('weeklyRatesView').hidden = view !== 'weekly';
-  document.getElementById('salesRatesView').hidden = view === 'weekly';
+  const isWeekly = view === 'weekly';
+  document.getElementById('weeklyRatesView').hidden = !isWeekly;
+  document.getElementById('salesRatesView').hidden = isWeekly;
+  document.getElementById('lastUpdate').hidden = !isWeekly;
+  document.getElementById('weeklySourceMenu').hidden = !isWeekly;
+  document.getElementById('rateViewSubtitle').textContent = isWeekly
+    ? 'Weekly Rate Tracking & Trend Analysis' : 'Monthly Sales Rates';
   document.querySelectorAll('[data-rate-view]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.rateView === view));
   });
-  if (view === 'weekly') return;
+  if (isWeekly) return;
 
   const source = SALES_RATE_SOURCES[view];
   document.getElementById('salesRatesTitle').textContent = source.title;
