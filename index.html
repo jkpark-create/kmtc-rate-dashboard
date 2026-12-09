@@ -52,6 +52,23 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f0f2f5; color: 
 .sales-notes:empty { display: none; }
 .sales-status { padding: 10px 0; font-size: 14px; }
 .sales-status[data-error] { color: #a32323; }
+.sales-rates .sales-route-picker { flex: 1 1 220px; max-width: 420px; }
+.sales-rates .filter-actions { align-self: flex-end; }
+.sales-rates .filter-actions button:disabled { opacity: 0.5; cursor: default; }
+.sales-analysis .chart-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; }
+.sales-analysis .chart-heading select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #c9cde1; border-radius: 6px; background: white; }
+.sales-analysis .chart-container { height: clamp(245px, 42vw, 360px); min-width: 0; overflow: hidden; }
+.sales-analysis .stat-card .value { overflow-wrap: anywhere; }
+.sales-analysis .route-condition-remark { white-space: pre-line; }
+.sales-analysis .sales-table-wrap table { min-width: 100%; }
+.sales-analysis .sales-table-wrap tbody th { position: static; }
+.sales-analysis .compare-list .tag { cursor: pointer; }
+.sales-analysis .compare-list .tag:focus-visible { outline: 2px solid #283593; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .sales-rates .filter-group { flex: 1 1 130px; }
+  .sales-rates .sales-route-picker { flex-basis: 100%; max-width: none; }
+  .sales-rates .filter-actions { flex-wrap: wrap; }
+}
 
 /* Filter Panel */
 .filters { background: white; border-radius: 10px; padding: 20px 20px 28px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
@@ -358,6 +375,61 @@ tr:hover { background: #f8f9ff; }
       <label for="salesSearch" id="salesSearchLabel">항구·구간 검색</label>
       <input type="search" id="salesSearch" oninput="renderSalesRates()">
     </div>
+    <div class="filter-group sales-route-picker">
+      <label for="salesRoute">비교 구간</label>
+      <select id="salesRoute" onchange="updateSalesActions()"></select>
+    </div>
+    <div class="filter-group">
+      <label for="salesContainer">컨테이너</label>
+      <select id="salesContainer">
+        <option value="1">40′</option>
+        <option value="0">20′</option>
+        <option value="">20′·40′</option>
+      </select>
+    </div>
+    <div class="filter-actions">
+      <button type="button" class="btn btn-primary" id="salesFind" onclick="compareSalesRates(false)" disabled>조회</button>
+      <button type="button" class="btn btn-add" id="salesAdd" onclick="compareSalesRates(true)" aria-label="비교 구간 추가" disabled>+</button>
+      <button type="button" class="btn btn-secondary" id="salesClear" onclick="clearSalesComparison()" disabled>초기화</button>
+    </div>
+  </div>
+  <div class="sales-analysis" id="salesAnalysis" hidden>
+    <p class="sales-status" id="salesAnalysisStatus" role="status" aria-live="polite"></p>
+    <div id="salesAnalysisContent" hidden>
+      <div class="stats-row" id="salesSummary"></div>
+      <div class="chart-panel">
+        <div class="chart-heading">
+          <h2>월별 운임 추이</h2>
+          <label>
+            <span>표시 기간</span>
+            <select id="salesTrendWindow" onchange="renderSalesAnalysis()">
+              <option value="3" selected>최근 3개월</option>
+              <option value="6">최근 6개월</option>
+              <option value="12">최근 12개월</option>
+            </select>
+          </label>
+        </div>
+        <p class="sales-status" id="salesChartStatus" hidden></p>
+        <div class="chart-container" id="salesChartWrap" hidden>
+          <canvas id="salesChart" role="img" aria-label="구간별 월간 운임 추이. 아래 운임 이력에서 월별 값을 확인할 수 있습니다."></canvas>
+        </div>
+        <p class="sales-status" id="salesTrendDraft" hidden>* 원본 탭 미확정</p>
+      </div>
+      <div class="chart-panel">
+        <h2 id="salesHistoryTitle">월별 운임 이력</h2>
+        <div class="sales-table-wrap" role="region" aria-labelledby="salesHistoryTitle" tabindex="0">
+          <table id="salesHistoryTable" aria-labelledby="salesHistoryTitle"></table>
+        </div>
+      </div>
+      <div class="route-conditions-panel" id="salesConditions" hidden>
+        <h3>구간별 운임 조건</h3>
+        <div class="route-conditions-grid" id="salesConditionsGrid"></div>
+      </div>
+      <div class="compare-list">
+        <h3>비교 구간</h3>
+        <div class="compare-tags" id="salesCompareTags"></div>
+      </div>
+    </div>
   </div>
   <div class="chart-panel">
     <h2 id="salesRatesTitle"></h2>
@@ -617,10 +689,10 @@ async function getSheetNames(id) {
   return d.sheets.map(s => s.properties.title);
 }
 
-async function batchGetValues(id, ranges) {
+async function batchGetValues(id, ranges, renderOption = 'UNFORMATTED_VALUE') {
   const params = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
-  const d = await sheetsApi(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values:batchGet?${params}&valueRenderOption=UNFORMATTED_VALUE`);
-  return d.valueRanges || [];
+  const d = await sheetsApi(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values:batchGet?${params}&valueRenderOption=${renderOption}`);
+  return d?.valueRanges || [];
 }
 
 // Download Excel file from Google Drive and parse with SheetJS
@@ -1044,12 +1116,20 @@ const SALES_RATE_SOURCES = {
 let activeRateView = 'weekly';
 let salesRequest = 0;
 let salesTableData = null;
+let salesActiveTab = null;
+let salesComparisons = [];
+let salesHistoryPromise = null;
+let salesHistoryData = null;
+let salesAnalysisRequest = 0;
+let salesChart = null;
 const salesTabs = new Map();
 const salesSelection = new Map();
 
 function selectRateView(view) {
   if (activeRateView === view) return;
   ++salesRequest;
+  salesComparisons = [];
+  resetSalesAnalysis();
   activeRateView = view;
   const isWeekly = view === 'weekly';
   document.getElementById('weeklyRatesView').hidden = !isWeekly;
@@ -1068,6 +1148,7 @@ function selectRateView(view) {
   document.getElementById('salesChoiceLabel').textContent = source.choice;
   document.getElementById('salesSearchLabel').textContent = source.search;
   document.getElementById('salesSearch').value = '';
+  document.getElementById('salesRoute').replaceChildren();
   loadSalesRates(true);
 }
 
@@ -1094,7 +1175,8 @@ function parseSalesRateSheet(view, values) {
   const choices = headings.flatMap((label, column) => {
     if (column < (isExport ? 3 : 4) || sizes[column] !== "20'" || sizes[column + 1] !== "40'") return [];
     if (!label || (isExport ? label === 'GAP' : !['PUS', 'USN', 'KAN', 'INC'].includes(label))) return [];
-    return [{ label: label.replace(/\s+/g, ' '), column }];
+    const name = label.replace(/\s+/g, ' ');
+    return [{ label: name, key: name.replace(/^\d+분기\s*(?=비딩운임)/, ''), column }];
   });
   if (!choices.length || remarkIndex < 0 || (!isExport && (effectiveIndex < 0 || confirmIndex < 0))) {
     throw new Error('원본의 운임 열 구성이 변경되었습니다.');
@@ -1125,6 +1207,12 @@ function parseSalesRateSheet(view, values) {
   return { isExport, choices, notes, rows };
 }
 
+function salesSourceRange(view, tab) {
+  const columns = Math.min(tab.gridProperties.columnCount, view === 'export' ? 16 : 15);
+  const lastColumn = String.fromCharCode(64 + columns);
+  return `'${tab.title.replace(/'/g, "''")}'!A1:${lastColumn}${tab.gridProperties.rowCount}`;
+}
+
 async function loadSalesRates(refresh = false) {
   const view = activeRateView;
   const source = SALES_RATE_SOURCES[view];
@@ -1140,6 +1228,9 @@ async function loadSalesRates(refresh = false) {
   const previousChoice = salesTableData?.isExport === (view === 'export') ? choiceSelect.value : null;
   if (!refresh) salesSelection.set(view, monthSelect.value);
   salesTableData = null;
+  salesActiveTab = null;
+  resetSalesAnalysis();
+  updateSalesActions();
   tabName.textContent = '';
   tabName.classList.remove('pending');
   sourceLink.href = sourceUrl;
@@ -1171,12 +1262,11 @@ async function loadSalesRates(refresh = false) {
     tabName.classList.toggle('pending', tab.title.includes('미확정'));
     sourceLink.href = `${sourceUrl}#gid=${tab.sheetId}`;
 
-    const lastColumn = String.fromCharCode(64 + Math.min(tab.gridProperties.columnCount, view === 'export' ? 16 : 15));
-    const lastRow = tab.gridProperties.rowCount;
-    const range = `'${tab.title.replace(/'/g, "''")}'!A1:${lastColumn}${lastRow}`;
+    const range = salesSourceRange(view, tab);
     const result = await sheetsApi(`${apiUrl}/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE`);
     if (request !== salesRequest || !result) return;
     salesTableData = parseSalesRateSheet(view, result.values || []);
+    salesActiveTab = tab;
     const { choices, isExport } = salesTableData;
     const initialChoice = isExport ? choices.find(item => item.label.includes('FAK'))?.label : '';
     choiceSelect.replaceChildren(new Option('전체', ''), ...choices.map(item => new Option(item.label, item.label)));
@@ -1189,6 +1279,7 @@ async function loadSalesRates(refresh = false) {
       return paragraph;
     }));
     renderSalesRates();
+    if (salesComparisons.length) refreshSalesAnalysis();
   } catch (error) {
     if (request !== salesRequest) return;
     status.dataset.error = '';
@@ -1205,6 +1296,13 @@ function renderSalesRates() {
   const shownChoices = selection ? choices.filter(item => item.label === selection) : choices;
   const query = document.getElementById('salesSearch').value.trim().toUpperCase();
   const matches = rows.filter(item => `${item.group} ${item.country} ${item.port}`.toUpperCase().includes(query));
+  const routeSelect = document.getElementById('salesRoute');
+  const selectedRoute = routeSelect.value;
+  const routes = new Map(matches.map(item => [salesRouteKey(item, isExport), item]));
+  routeSelect.replaceChildren(new Option('구간 선택', ''), ...Array.from(routes, ([key, row]) =>
+    new Option(`${row.port} · ${(isExport ? row.group : row.country).replace(/\s+/g, ' ')}`, key)));
+  routeSelect.value = routes.has(selectedRoute) ? selectedRoute : routes.size === 1 ? routes.keys().next().value : '';
+  updateSalesActions();
   const labels = [
     '구분', ...(isExport ? ['양하지'] : ['구역', '출발항 (POL)']),
     ...shownChoices.flatMap(item => [`${item.label} 20′`, `${item.label} 40′`]),
@@ -1222,6 +1320,217 @@ function renderSalesRates() {
     `<thead><tr>${labels.map(label => `<th scope="col">${escapeHtml(label)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody>`;
   document.getElementById('salesTableWrap').hidden = !matches.length;
   document.getElementById('salesStatus').textContent = matches.length ? `${matches.length}개 구간` : '표시할 구간이 없습니다.';
+}
+
+function salesRouteKey(row, isExport) {
+  // Keep the source group for export labels shared by different destinations, such as 1ST HALF.
+  return JSON.stringify([isExport ? row.group.replace(/\s+/g, ' ') : row.country, row.port.replace(/\s+/g, ' ')]);
+}
+
+function updateSalesActions() {
+  const canCompare = Boolean(salesTableData && document.getElementById('salesRoute').value);
+  document.getElementById('salesFind').disabled = !canCompare;
+  document.getElementById('salesAdd').disabled = !canCompare;
+  document.getElementById('salesClear').disabled = !salesComparisons.length;
+}
+
+function compareSalesRates(append) {
+  const route = document.getElementById('salesRoute').value;
+  if (!salesTableData || !route) return;
+  const { isExport, choices, rows } = salesTableData;
+  const row = rows.find(item => salesRouteKey(item, isExport) === route);
+  if (!row) return;
+  const choice = document.getElementById('salesChoice').value;
+  const container = document.getElementById('salesContainer').value;
+  const sizes = container === '' ? [0, 1] : [Number(container)];
+  const comparison = new Map((append ? salesComparisons : []).map(item => [item.key, item]));
+  choices.filter(item => !choice || item.label === choice).forEach(item => {
+    sizes.forEach(size => {
+      const key = JSON.stringify([route, item.key, size]);
+      const lane = isExport ? `${row.port} · ${row.group.replace(/\s+/g, ' ')}` : `${row.port} → ${item.label}`;
+      const label = `${lane} · ${size === 0 ? '20′' : '40′'}${isExport ? ' · ' + item.key : ''}`;
+      comparison.set(key, { key, route, choice: item.key, size, label });
+    });
+  });
+  salesComparisons = [...comparison.values()];
+  updateSalesActions();
+  refreshSalesAnalysis();
+}
+
+function clearSalesComparison() {
+  salesComparisons = [];
+  updateSalesActions();
+  refreshSalesAnalysis();
+}
+
+function resetSalesAnalysis() {
+  ++salesAnalysisRequest;
+  salesHistoryPromise = null;
+  salesHistoryData = null;
+  salesChart?.destroy();
+  salesChart = null;
+  document.getElementById('salesAnalysis').hidden = true;
+  document.getElementById('salesAnalysisContent').hidden = true;
+}
+
+function salesMonthLabel(month) {
+  return `${Math.floor(month / 100)}-${String(month % 100).padStart(2, '0')}`;
+}
+
+async function readSalesHistory(view, anchor, snapshot) {
+  const tabs = salesTabs.get(view);
+  const firstMonth = tabs.at(-1).month;
+  const months = [];
+  const date = new Date(Date.UTC(Math.floor(anchor.month / 100), anchor.month % 100 - 1, 1));
+  for (let offset = 0; offset < 12; offset++) {
+    const month = date.getUTCFullYear() * 100 + date.getUTCMonth() + 1;
+    if (month < firstMonth) break;
+    const tab = offset === 0 ? anchor : tabs.find(item => item.month === month);
+    months.unshift({ month, tab, data: offset === 0 ? snapshot : null });
+    date.setUTCMonth(date.getUTCMonth() - 1);
+  }
+  const pending = months.filter(item => item.tab && !item.data);
+  if (!pending.length) return { months };
+  try {
+    const ranges = pending.map(item => salesSourceRange(view, item.tab));
+    const results = await batchGetValues(SALES_RATE_SOURCES[view].id, ranges, 'FORMATTED_VALUE');
+    pending.forEach((item, index) => {
+      try {
+        item.data = parseSalesRateSheet(view, results[index]?.values || []);
+      } catch {
+        item.unavailable = true;
+      }
+    });
+    return { months, partial: pending.some(item => item.unavailable) };
+  } catch {
+    pending.forEach(item => { item.unavailable = true; });
+    return { months, partial: true };
+  }
+}
+
+async function refreshSalesAnalysis() {
+  const request = ++salesAnalysisRequest;
+  const panel = document.getElementById('salesAnalysis');
+  const content = document.getElementById('salesAnalysisContent');
+  const status = document.getElementById('salesAnalysisStatus');
+  panel.hidden = !salesActiveTab || !salesComparisons.length;
+  if (panel.hidden) {
+    salesChart?.destroy();
+    salesChart = null;
+    return;
+  }
+  content.hidden = true;
+  status.textContent = '비교 구간의 월별 운임을 불러오는 중입니다…';
+  salesHistoryPromise ??= readSalesHistory(activeRateView, salesActiveTab, salesTableData);
+  const history = await salesHistoryPromise;
+  if (request !== salesAnalysisRequest) return;
+  if (history.partial) salesHistoryPromise = null;
+  salesHistoryData = history;
+  status.textContent = history.partial ? '일부 월별 원본을 읽지 못했습니다. 조회를 다시 누르면 재시도할 수 있습니다.' : '';
+  content.hidden = false;
+  renderSalesAnalysis();
+}
+
+function salesRateNumber(raw) {
+  const firstLine = raw?.split('\n')[0].trim() || '';
+  return /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(firstLine)
+    ? Number(firstLine.replace(/,/g, '')) : null;
+}
+
+function salesRatePoint({ data, tab }, item) {
+  if (!data) return null;
+  const matches = data.rows.filter(row => salesRouteKey(row, data.isExport) === item.route);
+  const choice = data.choices.find(column => column.key === item.choice);
+  if (matches.length > 1) return { raw: '복수 행 · 원본 확인', number: null };
+  if (!choice || !matches.length) return null;
+  const row = matches[0];
+  const raw = row.row[choice.column + item.size];
+  if (!raw || /^[-–—]+$/.test(raw)) return null;
+  return { raw, number: salesRateNumber(raw), row, choice: choice.label, draft: tab.title.includes('미확정') };
+}
+
+function renderSalesAnalysis() {
+  if (!salesHistoryData || !salesComparisons.length) return;
+  const months = salesHistoryData.months.slice(-Number(document.getElementById('salesTrendWindow').value));
+  const series = salesComparisons.map((item, index) => ({
+    ...item,
+    color: COLORS[index % COLORS.length],
+    points: months.map(month => salesRatePoint(month, item))
+  }));
+  const currentMonth = salesMonthLabel(months.at(-1).month);
+  const summary = series.map(item => {
+    const last = item.points.at(-1);
+    const previous = item.points.at(-2);
+    const delta = last?.number != null && previous?.number != null ? last.number - previous.number : null;
+    const deltaLabel = delta === null ? '' : `전월 대비 ${delta > 0 ? '+' : ''}${delta.toLocaleString('ko-KR', { maximumFractionDigits: 8 })}`;
+    return `<div class="stat-card" style="border-top:3px solid ${item.color}">
+      <div class="label">${escapeHtml(item.label)}</div>
+      <div class="value">${escapeHtml(last?.raw?.split('\n')[0] || '—')}</div>
+      <div class="change ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}">${currentMonth}${last?.draft ? ' · 미확정' : ''}${deltaLabel ? ' · ' + deltaLabel : ''}</div>
+    </div>`;
+  });
+  document.getElementById('salesSummary').innerHTML = summary.join('');
+  const history = months.map(({ month, tab, unavailable }, index) => {
+    const note = unavailable ? ' · 조회 실패' : !tab ? ' · 원본 탭 없음' : tab.title.includes('미확정') ? ' · 미확정' : '';
+    const amounts = series.map(item => `<td class="sales-amount">${escapeHtml(item.points[index]?.raw || '—')}</td>`).join('');
+    return `<tr><th scope="row">${salesMonthLabel(month)}${note}</th>${amounts}</tr>`;
+  }).reverse();
+  document.getElementById('salesHistoryTable').innerHTML =
+    `<thead><tr><th scope="col">기준월</th>${series.map(item => `<th scope="col">${escapeHtml(item.label)}</th>`).join('')}</tr></thead><tbody>${history.join('')}</tbody>`;
+
+  const conditions = series.flatMap(item => {
+    const point = item.points.at(-1);
+    if (!point?.row) return [];
+    const { effective, confirmation, remark } = point.row;
+    const details = [point.raw.split('\n').slice(1).join('\n'), effective && `출항 기준 적용일 ${effective}`,
+      confirmation && `행 확정 표기 ${confirmation}`, remark].filter(Boolean).join('\n');
+    if (!details) return [];
+    return [`<div class="route-condition-card" style="border-top:3px solid ${item.color}">
+      <div class="label">${escapeHtml(item.label)}</div><div class="route-condition-meta">${escapeHtml(point.choice)}</div>
+      <div class="route-condition-remark">${escapeHtml(details)}</div></div>`];
+  });
+  document.getElementById('salesConditions').hidden = !conditions.length;
+  document.getElementById('salesConditionsGrid').innerHTML = conditions.join('');
+  document.getElementById('salesCompareTags').replaceChildren(...series.map((item, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'tag';
+    button.textContent = `${item.label} ×`;
+    button.setAttribute('aria-label', `${item.label} 비교에서 제거`);
+    button.style.color = item.color;
+    button.style.border = `1px solid ${item.color}44`;
+    button.style.backgroundColor = `${item.color}15`;
+    button.onclick = () => {
+      salesComparisons.splice(index, 1);
+      updateSalesActions();
+      refreshSalesAnalysis();
+    };
+    return button;
+  }));
+
+  salesChart?.destroy();
+  salesChart = null;
+  const chartWrap = document.getElementById('salesChartWrap');
+  const chartStatus = document.getElementById('salesChartStatus');
+  const hasValues = series.some(item => item.points.some(point => point?.number != null));
+  chartWrap.hidden = !hasValues || !window.Chart;
+  document.getElementById('salesTrendDraft').hidden = chartWrap.hidden || !months.some(({ tab }) => tab?.title.includes('미확정'));
+  chartStatus.hidden = !chartWrap.hidden;
+  chartStatus.textContent = hasValues ? '차트를 표시할 수 없습니다. 아래 이력에서 월별 운임을 확인하세요.' : '선택한 기간에 차트로 표시할 숫자 운임이 없습니다.';
+  if (chartWrap.hidden) return;
+  salesChart = new Chart(document.getElementById('salesChart'), {
+    type: 'line',
+    data: {
+      labels: months.map(({ month, tab }) => salesMonthLabel(month) + (tab?.title.includes('미확정') ? ' *' : '')),
+      datasets: series.map(item => ({ label: item.label, data: item.points.map(point => point?.number ?? null),
+        borderColor: item.color, backgroundColor: item.color, borderWidth: 2, pointRadius: 3, spanGaps: false }))
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: series.length > 1, labels: { usePointStyle: true } } }
+    }
+  });
 }
 
 // ============ FILTERS ============
