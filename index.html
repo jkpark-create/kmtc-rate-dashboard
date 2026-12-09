@@ -59,6 +59,8 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f0f2f5; color: 
 .sales-analysis .chart-heading select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #c9cde1; border-radius: 6px; background: white; }
 .sales-analysis .chart-container { height: clamp(245px, 42vw, 360px); min-width: 0; overflow: hidden; }
 .sales-analysis .stat-card .value { overflow-wrap: anywhere; }
+.sales-analysis .sales-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.sales-analysis .sales-size { font-size: 12px; font-weight: 600; color: #545a6a; }
 .sales-analysis .route-condition-remark { white-space: pre-line; }
 .sales-analysis .sales-table-wrap table { min-width: 100%; }
 .sales-analysis .sales-table-wrap tbody th { position: static; }
@@ -379,14 +381,6 @@ tr:hover { background: #f8f9ff; }
       <label for="salesRoute">비교 구간</label>
       <select id="salesRoute" onchange="updateSalesActions()"></select>
     </div>
-    <div class="filter-group">
-      <label for="salesContainer">컨테이너</label>
-      <select id="salesContainer">
-        <option value="1">40′</option>
-        <option value="0">20′</option>
-        <option value="">20′·40′</option>
-      </select>
-    </div>
     <div class="filter-actions">
       <button type="button" class="btn btn-primary" id="salesFind" onclick="compareSalesRates(false)" disabled>조회</button>
       <button type="button" class="btn btn-add" id="salesAdd" onclick="compareSalesRates(true)" aria-label="비교 구간 추가" disabled>+</button>
@@ -403,9 +397,9 @@ tr:hover { background: #f8f9ff; }
           <label>
             <span>표시 기간</span>
             <select id="salesTrendWindow" onchange="renderSalesAnalysis()">
-              <option value="3" selected>최근 3개월</option>
+              <option value="3">최근 3개월</option>
               <option value="6">최근 6개월</option>
-              <option value="12">최근 12개월</option>
+              <option value="12" selected>최근 12개월</option>
             </select>
           </label>
         </div>
@@ -1149,6 +1143,7 @@ function selectRateView(view) {
   document.getElementById('salesSearchLabel').textContent = source.search;
   document.getElementById('salesSearch').value = '';
   document.getElementById('salesRoute').replaceChildren();
+  document.getElementById('salesTrendWindow').value = '12';
   loadSalesRates(true);
 }
 
@@ -1300,7 +1295,7 @@ function renderSalesRates() {
   const selectedRoute = routeSelect.value;
   const routes = new Map(matches.map(item => [salesRouteKey(item, isExport), item]));
   routeSelect.replaceChildren(new Option('구간 선택', ''), ...Array.from(routes, ([key, row]) =>
-    new Option(`${row.port} · ${(isExport ? row.group : row.country).replace(/\s+/g, ' ')}`, key)));
+    new Option(salesRouteLabel(row, isExport), key)));
   routeSelect.value = routes.has(selectedRoute) ? selectedRoute : routes.size === 1 ? routes.keys().next().value : '';
   updateSalesActions();
   const labels = [
@@ -1327,6 +1322,12 @@ function salesRouteKey(row, isExport) {
   return JSON.stringify([isExport ? row.group.replace(/\s+/g, ' ') : row.country, row.port.replace(/\s+/g, ' ')]);
 }
 
+function salesRouteLabel(row, isExport) {
+  const port = row.port.replace(/\s+/g, ' ').trim();
+  const group = (isExport ? row.group : row.country).replace(/\s+/g, ' ').trim();
+  return group && port !== group ? `${port} · ${group}` : port;
+}
+
 function updateSalesActions() {
   const canCompare = Boolean(salesTableData && document.getElementById('salesRoute').value);
   document.getElementById('salesFind').disabled = !canCompare;
@@ -1341,16 +1342,11 @@ function compareSalesRates(append) {
   const row = rows.find(item => salesRouteKey(item, isExport) === route);
   if (!row) return;
   const choice = document.getElementById('salesChoice').value;
-  const container = document.getElementById('salesContainer').value;
-  const sizes = container === '' ? [0, 1] : [Number(container)];
   const comparison = new Map((append ? salesComparisons : []).map(item => [item.key, item]));
   choices.filter(item => !choice || item.label === choice).forEach(item => {
-    sizes.forEach(size => {
-      const key = JSON.stringify([route, item.key, size]);
-      const lane = isExport ? `${row.port} · ${row.group.replace(/\s+/g, ' ')}` : `${row.port} → ${item.label}`;
-      const label = `${lane} · ${size === 0 ? '20′' : '40′'}${isExport ? ' · ' + item.key : ''}`;
-      comparison.set(key, { key, route, choice: item.key, size, label });
-    });
+    const key = JSON.stringify([route, item.key]);
+    const label = isExport ? `${salesRouteLabel(row, true)} · ${item.key}` : `${row.port} → ${item.label}`;
+    comparison.set(key, { key, route, choice: item.key, label });
   });
   salesComparisons = [...comparison.values()];
   updateSalesActions();
@@ -1437,7 +1433,7 @@ function salesRateNumber(raw) {
     ? Number(firstLine.replace(/,/g, '')) : null;
 }
 
-function salesRatePoint({ data, tab }, item) {
+function salesRatePoint({ data }, item) {
   if (!data) return null;
   const matches = data.rows.filter(row => salesRouteKey(row, data.isExport) === item.route);
   const choice = data.choices.find(column => column.key === item.choice);
@@ -1446,27 +1442,38 @@ function salesRatePoint({ data, tab }, item) {
   const row = matches[0];
   const raw = row.row[choice.column + item.size];
   if (!raw || /^[-–—]+$/.test(raw)) return null;
-  return { raw, number: salesRateNumber(raw), row, choice: choice.label, draft: tab.title.includes('미확정') };
+  return { raw, number: salesRateNumber(raw), row, choice: choice.label };
 }
 
 function renderSalesAnalysis() {
   if (!salesHistoryData || !salesComparisons.length) return;
   const months = salesHistoryData.months.slice(-Number(document.getElementById('salesTrendWindow').value));
-  const series = salesComparisons.map((item, index) => ({
-    ...item,
-    color: COLORS[index % COLORS.length],
-    points: months.map(month => salesRatePoint(month, item))
+  const comparisons = salesComparisons.map((item, index) => ({
+    label: item.label,
+    color: COLORS[(index * 2) % COLORS.length],
+    series: ['20′', '40′'].map((sizeLabel, size) => ({
+      label: `${item.label} · ${sizeLabel}`,
+      sizeLabel,
+      color: COLORS[(index * 2 + size) % COLORS.length],
+      points: months.map(month => salesRatePoint(month, { ...item, size }))
+    }))
   }));
-  const currentMonth = salesMonthLabel(months.at(-1).month);
-  const summary = series.map(item => {
-    const last = item.points.at(-1);
-    const previous = item.points.at(-2);
-    const delta = last?.number != null && previous?.number != null ? last.number - previous.number : null;
-    const deltaLabel = delta === null ? '' : `전월 대비 ${delta > 0 ? '+' : ''}${delta.toLocaleString('ko-KR', { maximumFractionDigits: 8 })}`;
+  const series = comparisons.flatMap(item => item.series);
+  const current = months.at(-1);
+  const period = salesMonthLabel(current.month) + (current.tab?.title.includes('미확정') ? ' · 미확정' : '');
+  const summary = comparisons.map(item => {
+    const pair = item.series.map(seriesItem => {
+      const last = seriesItem.points.at(-1);
+      const previous = seriesItem.points.at(-2);
+      const delta = last?.number != null && previous?.number != null ? last.number - previous.number : null;
+      const deltaLabel = delta === null ? '' : `전월 대비 ${delta > 0 ? '+' : ''}${delta.toLocaleString('ko-KR', { maximumFractionDigits: 8 })}`;
+      return `<div><span class="sales-size" style="color:${seriesItem.color}">${seriesItem.sizeLabel}</span>
+        <div class="value">${escapeHtml(last?.raw?.split('\n')[0] || '—')}</div>
+        <div class="change ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}">${deltaLabel}</div></div>`;
+    }).join('');
     return `<div class="stat-card" style="border-top:3px solid ${item.color}">
-      <div class="label">${escapeHtml(item.label)}</div>
-      <div class="value">${escapeHtml(last?.raw?.split('\n')[0] || '—')}</div>
-      <div class="change ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}">${currentMonth}${last?.draft ? ' · 미확정' : ''}${deltaLabel ? ' · ' + deltaLabel : ''}</div>
+      <div class="label">${escapeHtml(item.label)}</div><div class="route-condition-meta">${period}</div>
+      <div class="sales-pair">${pair}</div>
     </div>`;
   });
   document.getElementById('salesSummary').innerHTML = summary.join('');
@@ -1478,11 +1485,14 @@ function renderSalesAnalysis() {
   document.getElementById('salesHistoryTable').innerHTML =
     `<thead><tr><th scope="col">기준월</th>${series.map(item => `<th scope="col">${escapeHtml(item.label)}</th>`).join('')}</tr></thead><tbody>${history.join('')}</tbody>`;
 
-  const conditions = series.flatMap(item => {
-    const point = item.points.at(-1);
-    if (!point?.row) return [];
+  const conditions = comparisons.flatMap(item => {
+    const point = item.series.map(seriesItem => seriesItem.points.at(-1)).find(value => value?.row);
+    if (!point) return [];
     const { effective, confirmation, remark } = point.row;
-    const details = [point.raw.split('\n').slice(1).join('\n'), effective && `출항 기준 적용일 ${effective}`,
+    const [condition20, condition40] = item.series.map(seriesItem => seriesItem.points.at(-1)?.raw?.split('\n').slice(1).join('\n') || '');
+    const surcharge = condition20 === condition40 ? [condition20]
+      : [condition20 && `20′ ${condition20}`, condition40 && `40′ ${condition40}`];
+    const details = [...surcharge, effective && `출항 기준 적용일 ${effective}`,
       confirmation && `행 확정 표기 ${confirmation}`, remark].filter(Boolean).join('\n');
     if (!details) return [];
     return [`<div class="route-condition-card" style="border-top:3px solid ${item.color}">
@@ -1491,15 +1501,16 @@ function renderSalesAnalysis() {
   });
   document.getElementById('salesConditions').hidden = !conditions.length;
   document.getElementById('salesConditionsGrid').innerHTML = conditions.join('');
-  document.getElementById('salesCompareTags').replaceChildren(...series.map((item, index) => {
+  document.getElementById('salesCompareTags').replaceChildren(...comparisons.map((item, index) => {
+    const { color } = item;
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'tag';
     button.textContent = `${item.label} ×`;
     button.setAttribute('aria-label', `${item.label} 비교에서 제거`);
-    button.style.color = item.color;
-    button.style.border = `1px solid ${item.color}44`;
-    button.style.backgroundColor = `${item.color}15`;
+    button.style.color = color;
+    button.style.border = `1px solid ${color}44`;
+    button.style.backgroundColor = `${color}15`;
     button.onclick = () => {
       salesComparisons.splice(index, 1);
       updateSalesActions();
